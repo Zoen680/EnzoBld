@@ -144,7 +144,9 @@ const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const lightMode = navigator.hardwareConcurrency <= 4 || navigator.deviceMemory <= 4;
 document.documentElement.classList.toggle('light-mode', lightMode);
 
-const spreadCount = 5; // Dix pages intérieures, deux par ouverture.
+const portfolioPages = document.querySelectorAll('#portfolio-content template');
+const spreadCount = Math.ceil(portfolioPages.length / 2);
+const pageBodies = [book.querySelector('#page-left-body'), book.querySelector('#page-right-body')];
 const dots = Array.from({ length: spreadCount }, () => {
   const dot = document.createElement('span');
   dot.className = 'page-dot';
@@ -159,6 +161,12 @@ let closeRequested = false;
 
 function showSpread(number) {
   spread = number;
+  pageBodies.forEach((body, side) => {
+    const page = portfolioPages[(number - 1) * 2 + side];
+    body.replaceChildren();
+    if (page) body.append(page.content.cloneNode(true));
+    body.scrollTop = 0;
+  });
   dots.forEach((dot, i) => dot.classList.toggle('active', i + 1 === spread));
   status.textContent = spread ? 'Double page ' + spread + ' sur ' + spreadCount : '';
   previous.setAttribute('aria-label', spread === 1 ? 'Revenir à la couverture' : 'Page précédente');
@@ -207,6 +215,23 @@ async function moveCover(open) {
 }
 
 async function turnPage(direction) {
+  const destination = spread + direction;
+  const fromSide = direction > 0 ? 1 : 0;
+  const toSide = 1 - fromSide;
+  const faces = ['turn-front', 'turn-back'].map(className => {
+    const face = document.createElement('div');
+    face.className = 'page-body ' + className;
+    return face;
+  });
+  const originFace = faces[direction > 0 ? 0 : 1];
+  const destinationFace = faces[direction > 0 ? 1 : 0];
+  originFace.append(portfolioPages[(spread - 1) * 2 + fromSide].content.cloneNode(true));
+  destinationFace.append(portfolioPages[(destination - 1) * 2 + toSide].content.cloneNode(true));
+  movingPage.prepend(...faces);
+  movingPage.inert = true;
+  originFace.scrollTop = pageBodies[fromSide].scrollTop;
+  pageBodies[fromSide].replaceChildren(portfolioPages[(destination - 1) * 2 + fromSide].content.cloneNode(true));
+  pageBodies[fromSide].scrollTop = 0;
   const tracks = [[movingPage, [
     { transform: 'rotateY(0deg)', easing: 'cubic-bezier(.38,.04,.32,1)' },
     { transform: 'rotateY(-180deg)' }
@@ -219,9 +244,10 @@ async function turnPage(direction) {
   movingPage.hidden = false;
   try {
     await playMotion(tracks, lightMode ? 400 : 510, direction < 0);
-    showSpread(spread + direction);
+    showSpread(destination);
   } finally {
     movingPage.hidden = true;
+    faces.forEach(face => face.remove());
   }
 }
 
@@ -250,13 +276,14 @@ closeButton.addEventListener('click', () => goTo(0));
 
 let touchStart = null;
 let swiped = false;
-navigation.addEventListener('pointerdown', event => {
+book.addEventListener('pointerdown', event => {
   if (!event.isPrimary) return;
   swiped = false;
   touchStart = event.pointerType === 'touch' ? event : null;
 });
-navigation.addEventListener('pointercancel', () => { touchStart = null; });
-navigation.addEventListener('pointerup', event => {
+book.addEventListener('pointercancel', () => { touchStart = null; });
+book.addEventListener('pointerup', event => {
+  if (!spread) return;
   if (event.pointerId !== touchStart?.pointerId) return;
   const dx = event.clientX - touchStart.clientX;
   const dy = event.clientY - touchStart.clientY;
@@ -265,11 +292,14 @@ navigation.addEventListener('pointerup', event => {
   swiped = true;
   goTo(spread + (dx < 0 ? 1 : -1));
 });
-navigation.addEventListener('click', event => {
+book.addEventListener('click', event => {
   if (swiped && event.detail) return;
+  if (!spread || event.target.closest('a')) return;
   const button = event.target.closest('button');
   if (button === previous) goTo(spread - 1);
   if (button === next) goTo(spread + 1);
+  if (!button && event.target.closest('.page-left')) goTo(spread - 1);
+  if (!button && event.target.closest('.page-right')) goTo(spread + 1);
 });
 document.addEventListener('keydown', event => {
   if (event.altKey || event.ctrlKey || event.metaKey || event.repeat) return;
